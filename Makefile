@@ -1,0 +1,61 @@
+# hxmix -- nothing here is needed to use the mixer: add include/ to your
+# include path and compile src/hxmix.c (plus one out/ file if you want a
+# device). This builds the tests and the demo.
+#
+#   make            the tests, then the demo (ALSA)
+#   make test       exact (bit-exact against the HX-422 model) + basic
+#   make tsan       basic under ThreadSanitizer
+#   make demo       examples/demo with ALSA      (./build/demo)
+#   make demo-null  examples/demo with no device
+#   make size       the core's size, freestanding
+
+CC      ?= cc
+CFLAGS  ?= -O2
+WARN    := -std=c11 -Wall -Wextra
+INC     := -Iinclude
+B       := build
+
+all: test demo
+
+$(B):
+	mkdir -p $(B)
+
+$(B)/hxmix.o: src/hxmix.c src/hxmix_tables.inc include/hxmix.h | $(B)
+	$(CC) $(WARN) $(CFLAGS) $(INC) -c $< -o $@
+
+# the model is the cart's C, written as gnu C with its own warnings; leave it be
+$(B)/exact: tests/exact.c tests/ref/mix_ref.c $(B)/hxmix.o
+	$(CC) -std=gnu11 $(CFLAGS) -w $(INC) -Itests $< $(B)/hxmix.o -lm -o $@
+
+$(B)/basic: tests/basic.c $(B)/hxmix.o
+	$(CC) $(WARN) $(CFLAGS) $(INC) $< $(B)/hxmix.o -lpthread -o $@
+
+test: $(B)/exact $(B)/basic
+	$(B)/exact 1 3000000
+	$(B)/exact 2 3000000
+	$(B)/exact 3 3000000
+	$(B)/basic
+
+# setarch -R: newer kernels randomise mmap more than TSan accepts
+tsan: | $(B)
+	$(CC) $(WARN) -O1 -g -fsanitize=thread $(INC) tests/basic.c src/hxmix.c -lpthread -o $(B)/basic_tsan
+	setarch -R $(B)/basic_tsan
+
+demo: $(B)/hxmix.o
+	$(CC) $(WARN) $(CFLAGS) $(INC) examples/demo.c $(B)/hxmix.o out/hxm_out_alsa.c -lm -ldl -lpthread -o $(B)/demo
+
+demo-null: $(B)/hxmix.o
+	$(CC) $(WARN) $(CFLAGS) $(INC) examples/demo.c $(B)/hxmix.o out/hxm_out_null.c -lm -lpthread -o $(B)/demo-null
+
+size: | $(B)
+	$(CC) $(WARN) -Os -ffreestanding -DHXM_NO_MALLOC $(INC) -c src/hxmix.c -o $(B)/hxmix_fs.o
+	size $(B)/hxmix_fs.o
+	@echo "undefined symbols:"; nm -u $(B)/hxmix_fs.o
+
+tables: | $(B)
+	$(CC) -O1 tools/tables.c -lm -o $(B)/tables && $(B)/tables
+
+clean:
+	rm -rf $(B)
+
+.PHONY: all test tsan demo demo-null size tables clean

@@ -44,6 +44,11 @@ void hxm_out_stop(hxm_out *o);
 /* Device-side underruns seen so far (where the backend can tell). */
 uint32_t hxm_out_xruns(const hxm_out *o);
 
+/* Output frames the mixer has rendered that haven't been heard yet: the
+ * device's queue, as of the last period. For A/V sync, the frame being
+ * heard now is about hxm_frames(m) - hxm_out_delay(o). Any thread. */
+uint32_t hxm_out_delay(const hxm_out *o);
+
 #ifdef __cplusplus
 }
 #endif

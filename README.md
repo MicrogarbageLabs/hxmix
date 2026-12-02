@@ -93,7 +93,7 @@ for (;;) {
 - Every call except `hxm_create`, `hxm_destroy` and `hxm_render` may come from any thread. Calls are queued and take effect at the start of the next `hxm_render`.
 - `hxm_render` must run on one thread at a time.
 - Each stream lane has one producer thread.
-- `hxm_frames()` counts frames rendered. It is the audio clock to sync video to.
+- `hxm_frames()` counts frames rendered. It is the audio clock to sync video to. `hxm_out_delay()` is how many of those the device hasn't played yet, so the frame being heard now is about `hxm_frames(m) - hxm_out_delay(o)`.
 
 ### Bare metal
 
@@ -104,7 +104,7 @@ Nothing in `out/` is needed. Call `hxm_render(m, buf, frames)` from the sound de
 | File | Platform | Status |
 |---|---|---|
 | `out/hxm_out_alsa.c` | Linux. Loads `libasound.so.2` at run time, so builds need no ALSA headers. `HXM_OUT_DEVICE` picks a device. | Opens and keeps pace through PipeWire (demo `--silent`: no device underruns) |
-| `out/hxm_out_wasapi.c` | Windows shared-mode WASAPI, event-driven, at the device's own mix rate | Not yet compiled: adapted from HX-421's working sink |
+| `out/hxm_out_wasapi.c` | Windows shared-mode WASAPI, event-driven, at the device's own mix rate | Builds with MinGW-w64 (`make demo-win`). Keeps pace under Wine (demo `--silent`: no underruns); not yet run on real Windows |
 | `out/hxm_out_null.c` | No device: renders on a timer (POSIX) | Tested |
 
 ## Tests

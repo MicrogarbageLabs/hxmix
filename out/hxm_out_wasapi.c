@@ -41,6 +41,8 @@ struct hxm_out {
     UINT32              frames;     /* device buffer */
     volatile LONG       run;
     volatile LONG       xruns;
+    volatile LONG       delay;      /* frames queued, plus the engine's latency */
+    UINT32              engine;     /* the engine's latency, frames */
     int                 com;
 };
 
@@ -88,6 +90,7 @@ static DWORD WINAPI worker(LPVOID arg) {
         if (FAILED(IAudioRenderClient_GetBuffer(o->render, n, &data)) || !data) break;
         hxm_render(o->m, (int16_t *)data, n);
         IAudioRenderClient_ReleaseBuffer(o->render, n, 0);
+        InterlockedExchange(&o->delay, (LONG)(pad + n + o->engine));
     }
     return 0;
 }
@@ -127,6 +130,11 @@ hxm_out *hxm_out_start(hxmix *m, uint32_t period) {
         if (SUCCEEDED(IAudioRenderClient_GetBuffer(o->render, o->frames, &data)) && data)
             IAudioRenderClient_ReleaseBuffer(o->render, o->frames, AUDCLNT_BUFFERFLAGS_SILENT);
     }
+    {
+        REFERENCE_TIME lat = 0;
+        if (SUCCEEDED(IAudioClient_GetStreamLatency(o->client, &lat)))
+            o->engine = (UINT32)((uint64_t)lat * hxm_rate(m) / 10000000);
+    }
     if (FAILED(IAudioClient_Start(o->client))) goto fail;
     o->run = 1;
     if (!(o->th = CreateThread(NULL, 0, worker, o, 0, NULL))) { IAudioClient_Stop(o->client); goto fail; }
@@ -155,5 +163,6 @@ void hxm_out_stop(hxm_out *o) {
 }
 
 uint32_t hxm_out_xruns(const hxm_out *o) { return o ? (uint32_t)o->xruns : 0; }
+uint32_t hxm_out_delay(const hxm_out *o) { return o ? (uint32_t)o->delay : 0; }
 
 #endif /* _WIN32 */

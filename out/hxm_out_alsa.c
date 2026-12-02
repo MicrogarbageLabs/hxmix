@@ -31,6 +31,7 @@ static struct {
     int  (*drop)(snd_pcm_t *);
     int  (*close)(snd_pcm_t *);
     const char *(*strerror)(int);
+    int  (*delay)(snd_pcm_t *, long *);        /* optional */
 } A;
 
 struct hxm_out {
@@ -40,6 +41,8 @@ struct hxm_out {
     uint32_t   period;
     atomic_int run;
     atomic_uint xruns;
+    atomic_uint delay;
+    uint32_t   lat_frames;  /* the delay when the device can't say */
     int16_t   *buf;
 };
 
@@ -56,6 +59,7 @@ static int load(void) {
     SYM(close, "snd_pcm_close")
     SYM(strerror, "snd_strerror")
 #undef SYM
+    *(void **)&A.delay = dlsym(l, "snd_pcm_delay");
     A.lib = l;
     return 0;
 }
@@ -78,6 +82,9 @@ static void *worker(void *arg) {
             p += 2 * n;
             left -= n;
         }
+        long d = 0;
+        if (!A.delay || A.delay(o->pcm, &d) < 0 || d < 0) d = (long)o->lat_frames;
+        atomic_store(&o->delay, (unsigned)d);
     }
     return NULL;
 }
@@ -96,6 +103,7 @@ hxm_out *hxm_out_start(hxmix *m, uint32_t period) {
     /* latency: four periods, at least 40 ms */
     unsigned lat = (unsigned)((uint64_t)period * 4 * 1000000 / rate);
     if (lat < 40000) lat = 40000;
+    o->lat_frames = (uint32_t)((uint64_t)lat * rate / 1000000);
     int e = A.set_params(o->pcm, FMT_S16_LE, ACCESS_RW_INTERLEAVED, 2, rate, 1, lat);
     if (e < 0) { fprintf(stderr, "hxmix alsa: %s\n", A.strerror(e)); goto fail; }
     atomic_store(&o->run, 1);
@@ -119,3 +127,4 @@ void hxm_out_stop(hxm_out *o) {
 }
 
 uint32_t hxm_out_xruns(const hxm_out *o) { return o ? atomic_load(&((hxm_out *)o)->xruns) : 0; }
+uint32_t hxm_out_delay(const hxm_out *o) { return o ? atomic_load(&((hxm_out *)o)->delay) : 0; }

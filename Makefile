@@ -7,6 +7,8 @@
 #   make tsan       basic under ThreadSanitizer
 #   make demo       examples/demo with ALSA      (./build/demo)
 #   make demo-null  examples/demo with no device
+#   make demo-win   examples/demo with WASAPI, for Windows (MinGW-w64; under
+#                   MSYS2 on Windows: make demo-win WIN_CC=gcc)
 #   make size       the core's size, freestanding
 
 CC      ?= cc
@@ -44,6 +46,10 @@ tsan: | $(B)
 demo: $(B)/hxmix.o
 	$(CC) $(WARN) $(CFLAGS) $(INC) examples/demo.c $(B)/hxmix.o out/hxm_out_alsa.c -lm -ldl -lpthread -o $(B)/demo
 
+WIN_CC ?= x86_64-w64-mingw32-gcc
+demo-win: | $(B)
+	$(WIN_CC) $(WARN) $(CFLAGS) $(INC) examples/demo.c src/hxmix.c out/hxm_out_wasapi.c -static -lole32 -lpthread -lm -o $(B)/demo.exe
+
 demo-null: $(B)/hxmix.o
 	$(CC) $(WARN) $(CFLAGS) $(INC) examples/demo.c $(B)/hxmix.o out/hxm_out_null.c -lm -lpthread -o $(B)/demo-null
 
@@ -58,4 +64,4 @@ tables: | $(B)
 clean:
 	rm -rf $(B)
 
-.PHONY: all test tsan demo demo-null size tables clean
+.PHONY: demo-win all test tsan demo demo-null size tables clean

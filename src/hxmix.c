@@ -77,6 +77,9 @@ typedef struct {                /* a stream lane */
      * same), and rd as of this pass, published once all voices have read */
     uint32_t wr_snap, rd_pass;
     uint8_t  rd_dirty;
+    /* pause, mixer side: the voices fade over PFADE frames, then hold their place */
+    uint8_t  paused;
+    uint16_t pgain;             /* 0..256 */
     /* Frames count from the start of the current head (a segment): below
      * head_len from the head, then from the ring. seg_at is the stream
      * frame the segment starts at. A jump: the producer posts req =
@@ -96,7 +99,8 @@ typedef struct {                /* a stream lane */
 } lane;
 
 enum { C_SOUND, C_UNSOUND, C_PLAY, C_STOP, C_STOPSND, C_STEER, C_MASTER,
-       C_ECHO, C_REVERB, C_SPLAY, C_SSTOP };
+       C_ECHO, C_REVERB, C_SPLAY, C_SSTOP, C_SPAUSE };
+#define PFADE_STEP 8            /* 256 / 8 = 32 frames, under a millisecond */
 
 typedef struct {
     uint8_t op;
@@ -108,6 +112,7 @@ typedef struct {
         struct { hxm_echo e; uint8_t restart; } echo;
         struct { hxm_reverb r; uint8_t restart; } reverb;
         struct { uint16_t lane, vol; int8_t pan; uint8_t echo, reverb; } splay;
+        struct { uint16_t lane; uint8_t on; } spause;
         uint16_t level;
         uint16_t lane;
     } u;
@@ -401,12 +406,18 @@ static void env_update(voice *c) {
 
 static void pass(hxmix *m, int16_t *outl, int16_t *outr) {
     int64_t mixl = 0, mixr = 0, sel = 0, ser = 0, srv = 0;
+    for (uint32_t i = 0; i < m->nlanes; i++) {       /* pause fades */
+        lane *L = &m->ln[i];
+        if (L->paused && L->pgain) L->pgain = (uint16_t)(L->pgain > PFADE_STEP ? L->pgain - PFADE_STEP : 0);
+        else if (!L->paused && L->pgain < 256) L->pgain = (uint16_t)(L->pgain + PFADE_STEP);
+    }
     for (uint32_t i = 0; i < m->nv; i++) {
         voice *c = &m->v[i];
         int n, keyon = c->pend_on;
         if (c->pend_off) c->active = 0;
         c->pend_on = c->pend_off = 0;
         if (!keyon && !c->active) continue;
+        if (c->stream && !keyon && !m->ln[c->lane].pgain) continue;   /* paused: silent, holding its place */
         int ev = c->envv;
         uint32_t len = c->len, ls = c->ls, step = (ev ? c->estep : c->step) & 0xFFFFF;
         uint32_t le = c->le ? c->le : len, reps = c->reps;
@@ -455,6 +466,7 @@ static void pass(hxmix *m, int16_t *outl, int16_t *outr) {
         int64_t w0b = t ? CR_W0[256 - t] : 0, w1b = t ? CR_W1[256 - t] : 0;
         int64_t acc = p[0] * w0a + p[1] * w1a + p[2] * w1b + p[3] * w0b;
         int64_t vv = acc >> 14;
+        if (stream && m->ln[c->lane].pgain != 256) vv = (vv * m->ln[c->lane].pgain) >> 8;
         uint32_t gw = ev ? c->egain : c->gains;
         int64_t gl = gw & 0x1FF, gr = (gw >> 16) & 0x1FF;
         int64_t cl = (vv * gl) >> 8, cr = (vv * gr) >> 8;
@@ -652,6 +664,11 @@ static void apply(hxmix *m, const cmd *c) {
     case C_SSTOP:
         for (uint32_t i = 0; i < m->nv; i++)
             if (m->v[i].stream && m->v[i].lane == c->u.lane) m->v[i].pend_off = 1;
+        m->ln[c->u.lane].paused = 0;            /* a stopped lane starts over unpaused */
+        m->ln[c->u.lane].pgain = 256;
+        break;
+    case C_SPAUSE:
+        m->ln[c->u.spause.lane].paused = c->u.spause.on;
         break;
     }
 }
@@ -737,6 +754,7 @@ hxmix *hxm_create(const hxm_config *cfg) {
         m->ln[i].size = cfg->stream_ring_frames ? cfg->stream_ring_frames : cfg->rate / 4;
         m->ln[i].ring = zalloc(&a, (size_t)m->ln[i].size * 4);
         m->ln[i].closed_at = (uint32_t)-2;      /* free from the start */
+        m->ln[i].pgain = 256;
         m->ln[i].heads = zalloc(&a, sizeof(hxm_head) * (cfg->stream_heads ? cfg->stream_heads : 8));
         ok = m->ln[i].ring != NULL && m->ln[i].heads != NULL;
     }
@@ -1022,6 +1040,13 @@ int hxm_stream_play(hxmix *m, int n, uint16_t vol, int8_t pan, uint8_t echo, uin
     cmd c; c.op = C_SPLAY;
     c.u.splay.lane = (uint16_t)n; c.u.splay.vol = vol; c.u.splay.pan = pan;
     c.u.splay.echo = echo; c.u.splay.reverb = reverb;
+    return push(m, &c);
+}
+
+int hxm_stream_pause(hxmix *m, int n, int paused) {
+    if (!lane_of(m, n)) return -1;
+    cmd c; c.op = C_SPAUSE;
+    c.u.spause.lane = (uint16_t)n; c.u.spause.on = paused != 0;
     return push(m, &c);
 }
 

@@ -322,7 +322,61 @@ static void heads_threads(void) {
     hxm_destroy(J);
 }
 
+/* pause: the stream fades out in 32 frames, stays silent and holds its position,
+ * then fades back in from where it stopped; and a lane paused before it plays */
+static void pause_test(void) {
+    hxm_config c;
+    hxm_config_default(&c, 48000);
+    c.streams = 1;
+    c.stream_ring_frames = 8192;
+    hxmix *m = hxm_create(&c);
+    hxm_stream_desc d = { HXM_S16, 2, 48000, NULL, 0, NULL, 0 };
+    int l = hxm_stream_open(m, &d);
+    static int16_t buf[2 * 8000], out[2 * 600];
+    for (int i = 0; i < 8000; i++) { buf[2 * i] = 1000; buf[2 * i + 1] = 2000; }
+    hxm_stream_write(m, l, buf, 8000);
+    hxm_stream_play(m, l, HXM_UNITY, 0, 0, 0);
+    hxm_render(m, out, 500);
+    CHECK(out[2 * 499] == 1000, "playing: %d", out[2 * 499]);
+    hxm_stream_pause(m, l, 1);
+    hxm_render(m, out, 100);
+    int fading = out[2 * 10] > 0 && out[2 * 10] < 1000, quiet = out[2 * 40] == 0 && out[2 * 99] == 0;
+    CHECK(fading && quiet, "fades out then silent: %d %d %d", out[2 * 10], out[2 * 40], out[2 * 99]);
+    uint32_t at = hxm_stream_position(m, l);
+    hxm_render(m, out, 600);
+    int any = 0;
+    for (int i = 0; i < 600; i++) any |= out[2 * i] | out[2 * i + 1];
+    CHECK(!any && hxm_stream_position(m, l) == at, "paused: silent and still (%u then %u)", at, hxm_stream_position(m, l));
+    CHECK(at > 500 && at < 540, "it stopped about the fade's length after the pause: %u", at);
+    hxm_stream_pause(m, l, 0);
+    hxm_render(m, out, 100);
+    CHECK(out[2 * 10] > 0 && out[2 * 10] < 1000 && out[2 * 99] == 1000, "fades back in: %d %d", out[2 * 10], out[2 * 99]);
+    CHECK(hxm_stream_position(m, l) == at + 100, "and goes on from where it was: %u", hxm_stream_position(m, l));
+    hxm_stream_close(m, l);
+    hxm_render(m, out, 10); hxm_render(m, out, 10);
+
+    /* paused before it plays: it starts silent and in place; a close clears the pause */
+    l = hxm_stream_open(m, &d);
+    hxm_stream_write(m, l, buf, 4000);
+    hxm_stream_pause(m, l, 1);
+    hxm_stream_play(m, l, HXM_UNITY, 0, 0, 0);
+    hxm_render(m, out, 200);
+    CHECK(hxm_stream_position(m, l) < 40, "paused from the start: position %u", hxm_stream_position(m, l));
+    hxm_stream_pause(m, l, 0);
+    hxm_render(m, out, 200);
+    CHECK(out[2 * 199] == 1000, "then plays: %d", out[2 * 199]);
+    hxm_stream_close(m, l);
+    hxm_render(m, out, 10); hxm_render(m, out, 10);
+    l = hxm_stream_open(m, &d);
+    hxm_stream_write(m, l, buf, 4000);
+    hxm_stream_play(m, l, HXM_UNITY, 0, 0, 0);
+    hxm_render(m, out, 100);
+    CHECK(out[2 * 99] == 1000, "a reopened lane isn't paused: %d", out[2 * 99]);
+    hxm_destroy(m);
+}
+
 int main(void) {
+    pause_test();
     stereo();
     rates();
     lanes();

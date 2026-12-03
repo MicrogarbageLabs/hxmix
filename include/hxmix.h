@@ -233,6 +233,10 @@ int      hxm_stream_jump(hxmix *m, int lane, int head);
 int      hxm_stream_jump_pending(const hxmix *m, int lane);
 int      hxm_stream_play(hxmix *m, int lane, uint16_t volume, int8_t pan,
                          uint8_t echo, uint8_t reverb);           /* once per open */
+/* Pause or resume: the stream fades out in under a millisecond and holds its
+ * place (its position stops), then fades back in where it was. Any thread;
+ * works before hxm_stream_play too. A stop or close clears it. */
+int      hxm_stream_pause(hxmix *m, int lane, int paused);
 int      hxm_stream_stop(hxmix *m, int lane);
 void     hxm_stream_close(hxmix *m, int lane);
 uint32_t hxm_stream_position(const hxmix *m, int lane);   /* next stream frame the mixer reads */

@@ -93,6 +93,7 @@ for (;;) {
 - Every call except `hxm_create`, `hxm_destroy` and `hxm_render` may come from any thread. Calls are queued and take effect at the start of the next `hxm_render`.
 - `hxm_render` must run on one thread at a time.
 - Each stream lane has one producer thread.
+- `hxm_stream_pause()` fades a stream out in under a millisecond and holds its place; resuming fades it back in where it was. For seeking, jump to an empty head (`frames = 0`, `at` = where to go) and write from there.
 - `hxm_frames()` counts frames rendered. It is the audio clock to sync video to. `hxm_out_delay()` is how many of those the device hasn't played yet, so the frame being heard now is about `hxm_frames(m) - hxm_out_delay(o)`.
 
 ### Bare metal

@@ -100,6 +100,20 @@ for (;;) {
 
 Nothing in `out/` is needed. Call `hxm_render(m, buf, frames)` from the sound device's buffer callback and convert the int16 stereo it produces if the device wants another format. Give `hxm_config.mem` an allocator (or build with `-DHXM_NO_MALLOC` and always pass one). All allocation happens in `hxm_create`.
 
+## WAV files
+
+`src/hxm_wav.c` (optional) makes a sound from a WAV file's bytes, without copying them:
+
+```c
+#include "hxm_wav.h"
+hxm_sound s;
+if (hxm_wav(bytes, size, &s) == HXM_WAV_OK) sound = hxm_sound_add(m, &s);   /* bytes must stay valid */
+```
+
+It takes 8- and 16-bit PCM, mono or stereo, and IMA ADPCM (mono), at any rate. The first loop of a `smpl` chunk becomes the sound's loop (a play count of 0 loops until stopped). Anything else (float, 24-bit, stereo ADPCM, more than two channels) is refused with a reason from `hxm_wav_error`.
+
+hxmix decodes IMA ADPCM the way the reference algorithm does, with shifts. FFmpeg computes each step exactly instead, so the two differ by under 1% of full scale; each block starts over from a stored sample, so it doesn't drift.
+
 ## Outputs
 
 | File | Platform | Status |

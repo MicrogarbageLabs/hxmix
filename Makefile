@@ -3,7 +3,7 @@
 # device). This builds the tests and the demo.
 #
 #   make            the tests, then the demo (ALSA)
-#   make test       exact (bit-exact against the HX-422 model) + basic
+#   make test       exact (bit-exact against the HX-422 model) + basic + wav
 #   make tsan       basic under ThreadSanitizer
 #   make demo       examples/demo with ALSA      (./build/demo)
 #   make demo-null  examples/demo with no device
@@ -32,11 +32,15 @@ $(B)/exact: tests/exact.c tests/ref/mix_ref.c $(B)/hxmix.o
 $(B)/basic: tests/basic.c $(B)/hxmix.o
 	$(CC) $(WARN) $(CFLAGS) $(INC) $< $(B)/hxmix.o -lpthread -o $@
 
-test: $(B)/exact $(B)/basic
+$(B)/wav: tests/wav.c src/hxm_wav.c include/hxm_wav.h $(B)/hxmix.o
+	$(CC) $(WARN) -O1 -g -fsanitize=address,undefined $(INC) tests/wav.c src/hxm_wav.c src/hxmix.c -o $@
+
+test: $(B)/exact $(B)/basic $(B)/wav
 	$(B)/exact 1 3000000
 	$(B)/exact 2 3000000
 	$(B)/exact 3 3000000
 	$(B)/basic
+	$(B)/wav
 
 # setarch -R: newer kernels randomise mmap more than TSan accepts
 tsan: | $(B)

@@ -57,4 +57,4 @@ void hxm_out_stop(hxm_out *o) {
 }
 
 uint32_t hxm_out_xruns(const hxm_out *o) { (void)o; return 0; }
-uint32_t hxm_out_delay(const hxm_out *o) { (void)o; return 0; }      /* heard as it renders */
+uint32_t hxm_out_delay(const hxm_out *o) { return o ? o->period : 0; }   /* a period "plays" while the next waits */

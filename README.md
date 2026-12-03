@@ -112,7 +112,33 @@ if (hxm_wav(bytes, size, &s) == HXM_WAV_OK) sound = hxm_sound_add(m, &s);   /* b
 
 It takes 8- and 16-bit PCM, mono or stereo, and IMA ADPCM (mono), at any rate. The first loop of a `smpl` chunk becomes the sound's loop (a play count of 0 loops until stopped). Anything else (float, 24-bit, stereo ADPCM, more than two channels) is refused with a reason from `hxm_wav_error`.
 
-hxmix decodes IMA ADPCM the way the reference algorithm does, with shifts. FFmpeg computes each step exactly instead, so the two differ by under 1% of full scale; each block starts over from a stored sample, so it doesn't drift.
+### Packing effects into IMA ADPCM
+
+IMA ADPCM is here so sound effects can stay small in memory, about a quarter of 16-bit, and be decoded as they play. `hxm_ima_pack` packs a PCM sound (8/16-bit, mono or stereo mixed to mono), keeping its rate, loop and settings:
+
+```c
+size_t n = hxm_ima_size(s.frames, 0);              /* 0: 256-byte blocks, 505 samples each */
+void *mem = malloc(n);
+hxm_sound packed;
+if (hxm_ima_pack(&s, 0, 1, mem, n, &packed) == 0) hxm_sound_add(m, &packed);
+```
+
+The encoder runs hxmix's own decoder as it goes, so what it chose is exactly what the mixer plays (`tests/ima.c` checks the mixer's output against a plain decoder written from the format, sample for sample). Each block's header restarts from the true sample, so nothing drifts.
+
+| effort | how | speed here (48 kHz) | plucked tones | sweep | white noise |
+|---|---|---|---|---|---|
+| 0, fast | each code chosen looking a sample ahead | 37x real time | 29 dB | 24 dB | 16 dB |
+| 1, best | each block searched for its least-error path, a trellis over the 89 step sizes | 2x real time | 33 dB | 25 dB | 16 dB |
+
+FFmpeg's encoder on the same signal, decoded as hxmix decodes it, gets 22.6 dB in all (23.9 for ours), or 24.0 with its slow trellis search. Effort 0 is for packing at load time on a small board; effort 1 for tools. A decaying tonal effect packs to about 50 dB. No IMA encoder does well on white noise.
+
+`tools/imapack` packs WAV files ahead of time and writes WAVs any player reads:
+
+```
+make imapack && ./build/imapack boom.wav boom_ima.wav      # -f for fast, -b 512 for bigger blocks
+```
+
+hxmix decodes IMA ADPCM with the reference algorithm's shifts; FFmpeg's decoder computes each step exactly, so FFmpeg-made files play within 1% of full scale of how FFmpeg plays them.
 
 ## Outputs
 

@@ -3,7 +3,8 @@
 # device). This builds the tests and the demo.
 #
 #   make            the tests, then the demo (ALSA)
-#   make test       exact (bit-exact against the HX-422 model) + basic + wav
+#   make test       exact (bit-exact against the HX-422 model) + basic + wav + ima
+#   make imapack    tools/imapack: pack WAV effects into IMA ADPCM (./build/imapack in.wav out.wav)
 #   make tsan       basic under ThreadSanitizer
 #   make demo       examples/demo with ALSA      (./build/demo)
 #   make demo-null  examples/demo with no device
@@ -35,12 +36,19 @@ $(B)/basic: tests/basic.c $(B)/hxmix.o
 $(B)/wav: tests/wav.c src/hxm_wav.c include/hxm_wav.h $(B)/hxmix.o
 	$(CC) $(WARN) -O1 -g -fsanitize=address,undefined $(INC) tests/wav.c src/hxm_wav.c src/hxmix.c -o $@
 
-test: $(B)/exact $(B)/basic $(B)/wav
+$(B)/ima: tests/ima.c src/hxm_wav.c include/hxm_wav.h $(B)/hxmix.o
+	$(CC) $(WARN) -O1 -g -fsanitize=address,undefined $(INC) tests/ima.c src/hxm_wav.c src/hxmix.c -lm -o $@
+
+imapack: | $(B)
+	$(CC) $(WARN) $(CFLAGS) $(INC) tools/imapack.c src/hxm_wav.c -lm -o $(B)/imapack
+
+test: $(B)/exact $(B)/basic $(B)/wav $(B)/ima
 	$(B)/exact 1 3000000
 	$(B)/exact 2 3000000
 	$(B)/exact 3 3000000
 	$(B)/basic
 	$(B)/wav
+	$(B)/ima
 
 # setarch -R: newer kernels randomise mmap more than TSan accepts
 tsan: | $(B)
@@ -68,4 +76,4 @@ tables: | $(B)
 clean:
 	rm -rf $(B)
 
-.PHONY: demo-win all test tsan demo demo-null size tables clean
+.PHONY: imapack demo-win all test tsan demo demo-null size tables clean

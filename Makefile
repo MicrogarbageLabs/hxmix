@@ -3,7 +3,7 @@
 # device). This builds the tests and the demo.
 #
 #   make            the tests, then the demo (ALSA)
-#   make test       exact (bit-exact against the HX-422 model) + basic + wav + ima
+#   make test       exact (bit-exact against the HX-422 model) + basic + wav + ima + output
 #   make imapack    tools/imapack: pack WAV effects into IMA ADPCM (./build/imapack in.wav out.wav)
 #   make tsan       basic under ThreadSanitizer
 #   make demo       examples/demo with ALSA      (./build/demo)
@@ -42,13 +42,17 @@ $(B)/ima: tests/ima.c src/hxm_wav.c include/hxm_wav.h $(B)/hxmix.o
 imapack: | $(B)
 	$(CC) $(WARN) $(CFLAGS) $(INC) tools/imapack.c src/hxm_wav.c -lm -o $(B)/imapack
 
-test: $(B)/exact $(B)/basic $(B)/wav $(B)/ima
+$(B)/output: tests/output.c $(B)/hxmix.o
+	$(CC) $(WARN) $(CFLAGS) $(INC) $< $(B)/hxmix.o -lm -o $@
+
+test: $(B)/exact $(B)/basic $(B)/wav $(B)/ima $(B)/output
 	$(B)/exact 1 3000000
 	$(B)/exact 2 3000000
 	$(B)/exact 3 3000000
 	$(B)/basic
 	$(B)/wav
 	$(B)/ima
+	$(B)/output
 
 # setarch -R: newer kernels randomise mmap more than TSan accepts
 tsan: | $(B)

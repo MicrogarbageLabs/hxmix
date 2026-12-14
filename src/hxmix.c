@@ -63,6 +63,7 @@ typedef struct {                /* a voice (the cart's W0-W22) */
     uint32_t h6, h7, elevel, eq, etau, estep, egain;
     /* flags (the cart's masks) */
     uint8_t  active, pend_on, pend_off, envv, venv, relq, hand_ok;
+    uint8_t  bus;               /* HXM_BUS_*, with an output stage */
     uint16_t sound;
     hxm_id   id;
 } voice;
@@ -99,7 +100,7 @@ typedef struct {                /* a stream lane */
 } lane;
 
 enum { C_SOUND, C_UNSOUND, C_PLAY, C_STOP, C_STOPSND, C_STEER, C_MASTER,
-       C_ECHO, C_REVERB, C_SPLAY, C_SSTOP, C_SPAUSE };
+       C_ECHO, C_REVERB, C_SPLAY, C_SSTOP, C_SPAUSE, C_OUTPUT };
 #define PFADE_STEP 8            /* 256 / 8 = 32 frames, under a millisecond */
 
 typedef struct {
@@ -113,6 +114,7 @@ typedef struct {
         struct { hxm_reverb r; uint8_t restart; } reverb;
         struct { uint16_t lane, vol; int8_t pan; uint8_t echo, reverb; } splay;
         struct { uint16_t lane; uint8_t on; } spause;
+        hxm_output output;
         uint16_t level;
         uint16_t lane;
     } u;
@@ -143,6 +145,20 @@ struct hxmix {
     uint32_t rptr[2], rfill;
     int32_t  rcf[2][8], rwet[2], rprev;
     int      rphase;
+
+    /* the output stage (cfg.output_stage): bus levels; voice clarity, a
+     * band-pass (Q28, b1 0, b2 -b0) taken away by up to o_clar (Q15) as the
+     * voice bus's level follower rises; loudness, a mean-square follower
+     * and a slow gain (Q12); the limiter's gain (Q15) */
+    int32_t  o_lv[HXM_BUSES];
+    int32_t  o_clar;
+    int64_t  o_b0, o_a1, o_a2, o_x1[2], o_x2[2], o_y1[2], o_y2[2];
+    int64_t  o_venv;
+    int32_t  o_vatk, o_vrel;
+    uint8_t  o_loud, o_lim;
+    int64_t  o_ms, o_want;
+    int32_t  o_msa, o_msu, o_gain, o_gup, o_gdn, o_lgain;
+    uint32_t o_tick;
 
     /* the queue: many producers (under qlock), one consumer (hxm_render) */
     cmd     *q;
@@ -404,8 +420,12 @@ static void env_update(voice *c) {
 
 /* ---- one output frame --------------------------------------------------- */
 
+static void out_stage(hxmix *m, int64_t (*bl)[2], int16_t *outl, int16_t *outr);
+
 static void pass(hxmix *m, int16_t *outl, int16_t *outr) {
     int64_t mixl = 0, mixr = 0, sel = 0, ser = 0, srv = 0;
+    int64_t bus[HXM_BUSES][2] = { { 0 } };
+    int os = m->cfg.output_stage;
     for (uint32_t i = 0; i < m->nlanes; i++) {       /* pause fades */
         lane *L = &m->ln[i];
         if (L->paused && L->pgain) L->pgain = (uint16_t)(L->pgain > PFADE_STEP ? L->pgain - PFADE_STEP : 0);
@@ -470,8 +490,8 @@ static void pass(hxmix *m, int16_t *outl, int16_t *outr) {
         uint32_t gw = ev ? c->egain : c->gains;
         int64_t gl = gw & 0x1FF, gr = (gw >> 16) & 0x1FF;
         int64_t cl = (vv * gl) >> 8, cr = (vv * gr) >> 8;
-        mixl += cl;
-        mixr += cr;
+        if (os) { bus[c->bus][0] += cl; bus[c->bus][1] += cr; }
+        else { mixl += cl; mixr += cr; }
         int64_t es = 17 * (c->sends & 15), rs = 17 * ((c->sends >> 4) & 15);
         sel += (cl * es) >> 8;
         ser += (cr * es) >> 8;
@@ -494,8 +514,14 @@ static void pass(hxmix *m, int16_t *outl, int16_t *outr) {
         int32_t eol, eor;
         fx_echo(m, sel, ser, &eol, &eor);
         fx_reverb(m, srv);
-        mixl += eol + ((m->rwet[0] * m->r_vl) >> 12);
-        mixr += eor + ((m->rwet[1] * m->r_vr) >> 12);
+        int64_t wl = eol + ((m->rwet[0] * m->r_vl) >> 12), wr = eor + ((m->rwet[1] * m->r_vr) >> 12);
+        if (os) {
+            bus[HXM_BUS_EFFECTS][0] += wl; bus[HXM_BUS_EFFECTS][1] += wr;
+            out_stage(m, bus, outl, outr);
+            return;
+        }
+        mixl += wl;
+        mixr += wr;
     }
     if (m->master < m->master_tgt) m->master++;
     else if (m->master > m->master_tgt) m->master--;
@@ -549,6 +575,7 @@ static void do_play(hxmix *m, uint16_t sn, hxm_id id, const hxm_play_opts *o) {
         c->envv = (H->h6 >> 30) || (H->h7 >> 30);
         c->venv = (H->h6 >> 30) != 0;
         c->pend_on = 1;
+        c->bus = (uint8_t)((o->set & HXM_SET_BUS) && o->bus < HXM_BUSES ? o->bus : HXM_BUS_EFFECTS);
         c->sound = sn;
         c->hand_ok = 1;
         c->id = id;
@@ -606,6 +633,7 @@ static void do_stream_play(hxmix *m, uint32_t ln, uint32_t vol, int pan, uint32_
         c->step = rate_step(d->rate, m->cfg.rate);
         c->gains = gains(vol, pan, chan);
         c->sends = sends;
+        c->bus = HXM_BUS_MUSIC;
         c->pend_on = 1;
     }
 }
@@ -634,6 +662,96 @@ static void do_jumps(hxmix *m) {
         atomic_store_explicit(&L->wr, L->head_len, memory_order_relaxed);
         atomic_store_explicit(&L->ack, r, memory_order_release);
     }
+}
+
+/* ---- the output stage ------------------------------------------------------ */
+
+/* sin and cos without libm (a freestanding build has none): Taylor terms
+ * about 0, for |x| <= pi; enough for the band-pass's coefficients */
+static double taylor(double x, int odd) {
+    double t = odd ? x : 1.0, sum = t;
+    for (int k = odd ? 3 : 2; k < 30; k += 2) { t *= -x * x / (double)((k - 1) * k); sum += t; }
+    return sum;
+}
+
+/* 10^(-db/20) for a whole number of dB, 0..12, Q15 */
+static const int32_t DB_DOWN[13] = { 32768, 29205, 26029, 23198, 20675, 18427, 16423,
+                                     14637, 13045, 11627, 10362,  9235,  8231 };
+
+static void do_output(hxmix *m, const hxm_output *o) {
+    double fs = (double)m->cfg.rate, w0 = 2.0 * 3.14159265358979 * 2000.0 / fs;
+    if (w0 > 3.1) w0 = 3.1;                     /* a rate under 4 kHz: the band sits at the top */
+    double alpha = taylor(w0, 1) / (2.0 * 0.7), a0 = 1.0 + alpha;
+    for (int b = 0; b < HXM_BUSES; b++) m->o_lv[b] = o->level[b] & 0x1FF;
+    m->o_clar = 32768 - DB_DOWN[o->clarity_db > 12 ? 12 : o->clarity_db];
+    m->o_b0 = (int64_t)(alpha / a0 * 268435456.0);
+    m->o_a1 = (int64_t)(-2.0 * taylor(w0, 0) / a0 * 268435456.0);
+    m->o_a2 = (int64_t)((1.0 - alpha) / a0 * 268435456.0);
+    m->o_vatk = (int32_t)(65536.0 / (fs * 0.005) + 1);     /* 5 ms up */
+    m->o_vrel = (int32_t)(65536.0 / (fs * 0.250) + 1);     /* 250 ms down */
+    m->o_msa = (int32_t)(65536.0 / (fs * 0.4) + 1);        /* the mean square falls over 400 ms */
+    m->o_msu = (int32_t)(65536.0 / (fs * 0.05) + 1);       /* and rises in 50: loud starts are caught */
+    m->o_gup = (int32_t)(65536.0 / (fs * 2.0) + 1);        /* the gain rises over seconds */
+    m->o_gdn = (int32_t)(65536.0 / (fs * 0.05) + 1);       /* and falls in tens of ms */
+    if (!o->loudness) m->o_gain = 4096;
+    m->o_loud = o->loudness != 0;
+    m->o_lim = o->limiter != 0;
+}
+
+static uint64_t isqrt64(uint64_t v) {
+    uint64_t r = 0;
+    for (int b = 31; b >= 0; b--) { uint64_t t = r | ((uint64_t)1 << b); if (t * t <= v) r = t; }
+    return r;
+}
+
+/* the buses (this pass's sums, wet effects in the effects bus) to one
+ * stereo frame: levels, clarity, loudness, master, the limiter */
+static void out_stage(hxmix *m, int64_t (*bl)[2], int16_t *outl, int16_t *outr) {
+    int64_t v[2], other[2], mix[2];
+    for (int ch = 0; ch < 2; ch++) {
+        for (int b = 0; b < HXM_BUSES; b++) bl[b][ch] = (sat(bl[b][ch], 18) * m->o_lv[b]) >> 8;
+        v[ch] = bl[HXM_BUS_VOICE][ch];
+        other[ch] = bl[HXM_BUS_EFFECTS][ch] + bl[HXM_BUS_MUSIC][ch];
+    }
+    if (m->o_clar) {                              /* the voice bus's level, then the dip */
+        int64_t lvl = ((v[0] < 0 ? -v[0] : v[0]) + (v[1] < 0 ? -v[1] : v[1])) << 7;
+        m->o_venv += ((lvl - m->o_venv) * (lvl > m->o_venv ? m->o_vatk : m->o_vrel)) >> 16;
+        int64_t k = m->o_venv >= 2048 << 8 ? m->o_clar : (m->o_clar * m->o_venv) / (2048 << 8);
+        for (int ch = 0; ch < 2; ch++) {
+            int64_t x = other[ch];
+            int64_t y = (m->o_b0 * (x - m->o_x2[ch]) - m->o_a1 * m->o_y1[ch] - m->o_a2 * m->o_y2[ch]) >> 28;
+            m->o_x2[ch] = m->o_x1[ch]; m->o_x1[ch] = x;
+            m->o_y2[ch] = m->o_y1[ch]; m->o_y1[ch] = y;
+            other[ch] = x - ((y * k) >> 15);
+        }
+    }
+    for (int ch = 0; ch < 2; ch++) mix[ch] = sat(v[ch] + other[ch] + bl[HXM_BUS_UI][ch], 18);
+    if (m->o_loud) {                              /* toward -20 dBFS RMS: 3277 */
+        int64_t sq = (mix[0] * mix[0] + mix[1] * mix[1]) >> 1;
+        m->o_ms += ((sq - m->o_ms) * (sq > m->o_ms ? m->o_msu : m->o_msa)) >> 16;
+        if ((m->o_tick++ & 31) == 0) {
+            uint64_t rms = isqrt64((uint64_t)(m->o_ms > 0 ? m->o_ms : 0));
+            if (rms > 3277 / 16) {                    /* not near-silence */
+                int64_t want = (int64_t)3277 * 4096 / (int64_t)rms;
+                m->o_want = want < 2048 ? 2048 : want > 16384 ? 16384 : want;
+            } else if (!m->o_want) m->o_want = m->o_gain;
+        }
+        int64_t d = m->o_want - m->o_gain;
+        m->o_gain += (int32_t)((d * (d > 0 ? m->o_gup : m->o_gdn)) >> 16) + (d > 0) - (d < 0);
+        for (int ch = 0; ch < 2; ch++) mix[ch] = (mix[ch] * m->o_gain) >> 12;
+    }
+    if (m->master < m->master_tgt) m->master++;
+    else if (m->master > m->master_tgt) m->master--;
+    for (int ch = 0; ch < 2; ch++) mix[ch] = (sat(mix[ch], 18) * m->master) >> 8;
+    if (m->o_lim) {                               /* -0.8 dBFS */
+        int64_t pk = mix[0] < 0 ? -mix[0] : mix[0], pr = mix[1] < 0 ? -mix[1] : mix[1];
+        if (pr > pk) pk = pr;
+        if ((pk * m->o_lgain) >> 15 > 30000) m->o_lgain = (int32_t)(30000 * 32768 / pk);
+        for (int ch = 0; ch < 2; ch++) mix[ch] = (mix[ch] * m->o_lgain) >> 15;
+        m->o_lgain += (32768 - m->o_lgain) >> 11;
+    }
+    *outl = (int16_t)sat(mix[0], 16);
+    *outr = (int16_t)sat(mix[1], 16);
 }
 
 static void apply(hxmix *m, const cmd *c) {
@@ -670,6 +788,7 @@ static void apply(hxmix *m, const cmd *c) {
     case C_SPAUSE:
         m->ln[c->u.spause.lane].paused = c->u.spause.on;
         break;
+    case C_OUTPUT:  do_output(m, &c->u.output); break;
     }
 }
 
@@ -764,6 +883,9 @@ hxmix *hxm_create(const hxm_config *cfg) {
 
     m->master = 0;
     m->master_tgt = 256;
+    for (int b = 0; b < HXM_BUSES; b++) m->o_lv[b] = 256;
+    m->o_gain = 4096;
+    m->o_lgain = 32768;
     m->next_id = 1;
     atomic_flag_clear(&m->qlock);
     return m;
@@ -804,6 +926,14 @@ uint32_t hxm_frames(const hxmix *m) {
 }
 
 uint32_t hxm_rate(const hxmix *m) { return m->cfg.rate; }
+
+int hxm_output_set(hxmix *m, const hxm_output *o) {
+    cmd c;
+    if (!m->cfg.output_stage || !o) return -1;
+    c.op = C_OUTPUT;
+    c.u.output = *o;
+    return push(m, &c);
+}
 
 static int make_sound(const hxmix *m, const hxm_sound *s, hsound *h) {
     memset(h, 0, sizeof *h);

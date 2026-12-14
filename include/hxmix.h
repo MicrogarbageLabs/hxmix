@@ -111,7 +111,8 @@ enum {
     HXM_SET_VOLUME = 1,
     HXM_SET_PAN    = 2,
     HXM_SET_RATIO  = 4,
-    HXM_SET_SENDS  = 8
+    HXM_SET_SENDS  = 8,
+    HXM_SET_BUS    = 16     /* with an output stage: the play's bus */
 };
 typedef struct {
     uint32_t set;            /* HXM_SET_* bits: which fields below to use */
@@ -119,7 +120,30 @@ typedef struct {
     int8_t   pan;
     uint16_t ratio;          /* 2.14 */
     uint8_t  echo, reverb;
+    uint8_t  bus;            /* HXM_BUS_*; default effects (streams: music) */
 } hxm_play_opts;
+
+/* ---- the output stage (optional: hxm_config.output_stage) --------------
+ *
+ * Every play mixes into a bus, each bus has a level, and the sum goes
+ * through three stages, each off until hxm_output_set turns it on:
+ *  - voice clarity: while the voice bus sounds, the 1-4 kHz band of the
+ *    effects and music buses dips (a band-pass at 2 kHz, Q 0.7, taken
+ *    away in proportion to the voice bus's level), so speech isn't masked
+ *    and the rest keeps its weight;
+ *  - loudness equalization: a slow gain on the whole mix toward a steady
+ *    level (-20 dBFS RMS), from -6 dB to +12 dB: quiet passages come up,
+ *    loud ones down; near-silence is left alone;
+ *  - a limiter, last: a peak over -0.8 dBFS turns the gain down at once,
+ *    and it recovers over about 40 ms, so the sum never clips.
+ * Without an output stage the mixer is exactly the HX-422's. */
+enum { HXM_BUS_EFFECTS, HXM_BUS_VOICE, HXM_BUS_MUSIC, HXM_BUS_UI, HXM_BUSES };
+typedef struct {
+    uint16_t level[HXM_BUSES];   /* 0..511, HXM_UNITY = 256 */
+    uint8_t  clarity_db;         /* 0 off; up to 12: the band's deepest dip, dB */
+    uint8_t  loudness;           /* 1 = loudness equalization */
+    uint8_t  limiter;            /* 1 = the limiter */
+} hxm_output;
 
 /* ---- streams: a resident head, then a ring someone keeps filling -----
  *
@@ -183,6 +207,7 @@ typedef struct {
     uint8_t  reverb;             /* 1 = allocate the reverb (32 KB) */
     uint16_t queue;              /* command slots, a power of two; default 256 */
     hxm_allocator mem;           /* alloc NULL = malloc/free */
+    uint8_t  output_stage;       /* 1 = buses and the output stage (see above); 0 = off */
 } hxm_config;
 
 void   hxm_config_default(hxm_config *c, uint32_t rate);
@@ -206,6 +231,9 @@ void hxm_sound_remove(hxmix *m, int sound);                     /* stops its pla
 /* Takes the lowest free voice (two for a stereo sound) at the next render;
  * none free: the play is dropped and counted (hxm_dropped). */
 hxm_id hxm_play(hxmix *m, int sound, const hxm_play_opts *o);   /* o may be NULL */
+/* A stop applied in the same render as the play's start is lost (the start
+ * wins, as on the HX-422): stop a play only once a render has run since it
+ * began (hxm_frames has moved). */
 int    hxm_stop(hxmix *m, hxm_id play);         /* a volume envelope releases */
 int    hxm_stop_sound(hxmix *m, int sound);     /* every play of the sound */
 /* Change a playing sound's volume, pan and pitch ratio (on the sound's own step). */
@@ -213,6 +241,9 @@ int    hxm_steer(hxmix *m, hxm_id play, uint16_t volume, int8_t pan, uint16_t ra
 int    hxm_master(hxmix *m, uint16_t level);    /* 0..511, ramps 1 per frame; starts at 256 */
 int    hxm_echo_set(hxmix *m, const hxm_echo *e, int restart);
 int    hxm_reverb_set(hxmix *m, const hxm_reverb *r, int restart);
+/* The output stage's settings (bus levels unity and every stage off until
+ * set). -1 for a mixer made without one. */
+int    hxm_output_set(hxmix *m, const hxm_output *o);
 
 /* ---- streams ------------------------------------------------------------ */
 /* Returns a lane, or -1. The head must stay valid while the stream is open. */

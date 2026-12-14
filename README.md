@@ -9,6 +9,7 @@ A small fixed-point audio mixer in C11. It is the HX-422 cartridge's mixer made 
 - **Pitch bending:** a pitch ratio per play, and **steering** of a playing sound's volume, pan and pitch.
 - **Streams:** **several resident primed heads** per stream. Jumping to one plays it at once while the producer seeks its file, so an SD-card stall can't be heard. After the head comes a ring the producer keeps filling. An underrun holds the stream's place rather than skipping. Mono or stereo.
 - **Effects:** an echo (8-tap filter, feedback, ping-pong) and a Freeverb-style reverb, with per-voice sends to each.
+- **An output stage (optional):** buses (effects, voice, music, UI) with their own levels, **voice clarity** (the 1–4 kHz band of effects and music dips while voices sound), **loudness equalization** and a **limiter**. Off unless a mixer is made with it, so the HX-422 match is untouched.
 - **Thread-safe** through a command queue. `hxm_render` never takes a lock, so it can run in an interrupt.
 - **No dependencies:** the core needs `<stdatomic.h>` and nothing else. Built with `-DHXM_NO_MALLOC` it has no libc references at all; its object is about 12.5 KB of x86-64 code at `-Os`.
 
@@ -100,6 +101,29 @@ for (;;) {
 
 Nothing in `out/` is needed. Call `hxm_render(m, buf, frames)` from the sound device's buffer callback and convert the int16 stereo it produces if the device wants another format. Give `hxm_config.mem` an allocator (or build with `-DHXM_NO_MALLOC` and always pass one). All allocation happens in `hxm_create`.
 
+## The output stage
+
+For a game or an app, where the mix should stay clear and never clip. Make the mixer with `hxm_config.output_stage = 1`, tag each play with a bus, and set the stages:
+
+```c
+hxm_config c;
+hxm_config_default(&c, rate);
+c.output_stage = 1;
+hxmix *m = hxm_create(&c);
+
+hxm_play(m, line, &(hxm_play_opts){ .set = HXM_SET_BUS, .bus = HXM_BUS_VOICE });
+hxm_output_set(m, &(hxm_output){ .level = { 256, 256, 200, 256 },   /* effects, voice, music, UI */
+                                 .clarity_db = 9, .loudness = 1, .limiter = 1 });
+```
+
+- **Buses:** a play goes to effects unless it says otherwise; streams go to music; the echo and reverb returns go to effects. Each bus has a level (0–511, `HXM_UNITY` = 256).
+- **Voice clarity** (`clarity_db`, 0–12): a band-pass at 2 kHz (Q 0.7) is taken away from the effects and music buses in proportion to how loud the voice bus is, down to `clarity_db` at full voice. Speech stays clear without everything else ducking: a 200 Hz tone under a voice drops under 2.5 dB while a 2 kHz one drops about 12.
+- **Loudness equalization** (`loudness`): a gain on the whole mix toward -20 dBFS RMS, from -6 dB to +12 dB. It falls within tens of milliseconds and rises over seconds, its level follower rises in 50 ms (a loud start is caught at once) and falls over 400, and near-silence is left alone.
+- **The limiter** (`limiter`): after the master, a peak over -0.8 dBFS turns the gain down at once and it recovers over about 40 ms; nothing reaches full scale.
+- All fixed point, and safe in an interrupt like the rest of `hxm_render`. The band-pass's coefficients are worked out without libm, so `-DHXM_NO_MALLOC` builds still need no libc.
+
+**Stopping early:** a stop applied in the same render as the play's start is lost (the start wins, as on the cart); stop a play once `hxm_frames` has moved since it began.
+
 ## WAV files
 
 `src/hxm_wav.c` (optional) makes a sound from a WAV file's bytes, without copying them:
@@ -163,6 +187,8 @@ make demo && ./build/demo
 - a mono and a stereo stream fed in bursts that underrun.
 
 The arithmetic was checked to matter by changing hxmix in small ways (an ADPCM loop restore, an echo feedback LSB, a reverb tank length, counted loops, envelope release, the pitch octave, the stream guard, a steer, the master ramp): each change fails the test within the first 310,000 frames.
+
+**`tests/output.c`** measures the output stage from rendered sound: off by default (and the same as no stage with everything off), bus levels, voice clarity on a 2 kHz and a 200 Hz music tone, loudness equalization bringing a quiet mix up 12 dB and a loud one down 6, and three loud tones clipping without the limiter and never with it. `tests/exact.c` runs with the stage built in, unused, and stays bit-exact.
 
 **`tests/basic.c`** covers what the model doesn't:
 - stereo sounds, source rates and lane reuse;

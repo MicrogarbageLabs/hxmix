@@ -8,4 +8,4 @@
 | `out/hxm_out_wasapi.c` | Adapted from `runtime/hx421_wasapi.c` in [SNES_HX421](https://github.com/MicrogarbageLabs/SNES_HX421) (CC0). |
 | Everything else | New, CC0. |
 
-To recheck against a newer model, replace `tests/ref/mix_ref.c` and run `make test`.
+To recheck against a newer model, replace `tests/ref/mix_ref.c` and run `hxide test release -t exact`.

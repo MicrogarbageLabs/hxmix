@@ -1,10 +1,14 @@
 /* ============================================================
  *  output.c -- the output stage (hxm_config.output_stage): bus levels,
  *  voice clarity, loudness equalization and the limiter, each measured
- *  from rendered sound. Tones are looped single periods at 48 kHz.
+ *  from rendered sound. Tones are looped single periods at 48 kHz. Each
+ *  is an hxci test (hxtests.h), run in its own process.
  *
  *  Public domain (CC0). No warranty.
  * ============================================================ */
+#define HXTESTS_IMPLEMENTATION
+#define HXTESTS_SUITE "output"
+#include "hxtests.h"
 #include "hxmix.h"
 
 #include <math.h>
@@ -12,8 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int fails, checks;
-#define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+/* a check with a message: hxci records the expression and its place, and the message as a note */
+#define CHECK(c, ...) do { int ok_ = (c) ? 1 : 0; if (!ok_) hxtests_note(__VA_ARGS__); \
+                           HXTESTS_CHECK_(hxtests_check_(0, ok_, #c, __FILE__, __LINE__)); } while (0)
 
 #define RATE 48000
 static int16_t t2k[24], t200[240], t300[160];      /* one period each */
@@ -71,9 +76,11 @@ static hxm_output unity(void) {
     return o;
 }
 
-int main(void) {
-    tone(t2k, 24, 6000); tone(t200, 240, 6000); tone(t300, 160, 6000);
+static void tones(void) { tone(t2k, 24, 6000); tone(t200, 240, 6000); tone(t300, 160, 6000); }
 
+/* the stage refused without one, transparent when off, and the bus levels */
+HXTEST(bus_levels) {
+    tones();
     hxmix *m = mixer(0);
     hxm_output o = unity();
     CHECK(m && hxm_output_set(m, &o) == -1, "a mixer made without an output stage refuses its settings");
@@ -84,7 +91,7 @@ int main(void) {
 
     m = mixer(1);
     a = add(m, t2k, 24);
-    int b = add(m, t200, 240), v = add(m, t300, 160);
+    int b = add(m, t200, 240);
     play(m, a, HXM_BUS_MUSIC, HXM_UNITY);
     double staged = (rms(m, 4800), rms(m, 4800));
     CHECK(fabs(db(staged, plain)) < 0.1, "with every stage off and unity levels it sounds as without one (%.3f dB)",
@@ -99,15 +106,18 @@ int main(void) {
     play(m, b, HXM_BUS_EFFECTS, HXM_UNITY);
     CHECK((rms(m, 4800), rms(m, 4800)) > 1000, "the effects bus still sounds");
     hxm_destroy(m);
+}
 
-    /* voice clarity: a 2 kHz and a 200 Hz music tone, and a voice */
+/* voice clarity: a 2 kHz and a 200 Hz music tone, and a voice */
+HXTEST(voice_clarity) {
+    tones();
     for (int pass = 0; pass < 2; pass++) {
         double got[2][2];
         for (int clar = 0; clar < 2; clar++) {
-            m = mixer(1);
-            a = add(m, pass ? t200 : t2k, pass ? 240 : 24);
-            v = add(m, t300, 160);
-            o = unity();
+            hxmix *m = mixer(1);
+            int a = add(m, pass ? t200 : t2k, pass ? 240 : 24);
+            int v = add(m, t300, 160);
+            hxm_output o = unity();
             o.clarity_db = clar ? 12 : 0;
             hxm_output_set(m, &o);
             play(m, a, HXM_BUS_MUSIC, HXM_UNITY);
@@ -126,12 +136,15 @@ int main(void) {
         } else
             CHECK(db(got[1][1], got[0][1]) > -2.5, "a 200 Hz one hardly (%.1f dB)", db(got[1][1], got[0][1]));
     }
+}
 
-    /* loudness: a quiet mix comes up, a loud one down */
-    m = mixer(1);
-    o = unity(); o.loudness = 1;
+/* loudness: a quiet mix comes up, a loud one down */
+HXTEST(loudness) {
+    tones();
+    hxmix *m = mixer(1);
+    hxm_output o = unity(); o.loudness = 1;
     hxm_output_set(m, &o);
-    a = add(m, t200, 240);
+    int a = add(m, t200, 240);
     play(m, a, HXM_BUS_MUSIC, 16);              /* -24 dB: about -38 dBFS RMS */
     rms(m, 480);                                /* past the master's ramp in */
     double q0 = rms(m, 960);
@@ -150,13 +163,16 @@ int main(void) {
     double l1 = rms(m, 4800);
     CHECK(db(l1, l0) < -4 && db(l1, l0) > -6.5, "and a loud one down, at most 6 dB (%.1f)", db(l1, l0));
     hxm_destroy(m);
+}
 
-    /* the limiter: three loud tones that clip without it */
+/* the limiter: three loud tones that clip without it */
+HXTEST(limiter) {
+    tones();
     for (int lim = 0; lim < 2; lim++) {
-        m = mixer(1);
-        o = unity(); o.limiter = (uint8_t)lim;
+        hxmix *m = mixer(1);
+        hxm_output o = unity(); o.limiter = (uint8_t)lim;
         hxm_output_set(m, &o);
-        a = add(m, t2k, 24); b = add(m, t200, 240); v = add(m, t300, 160);
+        int a = add(m, t2k, 24), b = add(m, t200, 240), v = add(m, t300, 160);
         play(m, a, HXM_BUS_EFFECTS, 500); play(m, b, HXM_BUS_EFFECTS, 500); play(m, v, HXM_BUS_EFFECTS, 500);
         rms(m, 4800);
         hxm_render(m, buf, RATE);
@@ -170,7 +186,6 @@ int main(void) {
         else CHECK(clipped == 0 && peak <= 30010, "with it, none do: the peak is %d", peak);
         hxm_destroy(m);
     }
-
-    printf(fails ? "output: %d of %d FAILED\n" : "output: %d checks ok\n", fails ? fails : checks, checks);
-    return fails != 0;
 }
+
+HXTESTS_MAIN()

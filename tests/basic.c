@@ -1,10 +1,14 @@
 /* ============================================================
  *  basic.c -- what the cart model doesn't cover: stereo sounds, source
  *  rates, lane reuse after a close, and the queue under threads (run
- *  the threaded build with -fsanitize=thread).
+ *  the threaded build with -fsanitize=thread). Each is an hxci test
+ *  (hxtests.h), run in its own process.
  *
  *  Public domain (CC0). No warranty.
  * ============================================================ */
+#define HXTESTS_IMPLEMENTATION
+#define HXTESTS_SUITE "basic"
+#include "hxtests.h"
 #include "hxmix.h"
 
 #define _DEFAULT_SOURCE
@@ -15,8 +19,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int fails;
-#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+/* a check with a message: hxci records the expression and its place, and the message as a note */
+#define CHECK(c, ...) do { int ok_ = (c) ? 1 : 0; if (!ok_) hxtests_note(__VA_ARGS__); \
+                           HXTESTS_CHECK_(hxtests_check_(0, ok_, #c, __FILE__, __LINE__)); } while (0)
 
 static hxmix *mk(uint32_t rate) {
     hxm_config c;
@@ -27,7 +32,7 @@ static hxmix *mk(uint32_t rate) {
 }
 
 /* a stereo sound comes out on its own sides, exactly (constant in, constant out) */
-static void stereo(void) {
+HXTEST(stereo) {
     static int16_t pcm[2 * 4000];
     for (int i = 0; i < 4000; i++) { pcm[2 * i] = 8000; pcm[2 * i + 1] = -6000; }
     hxmix *m = mk(48000);
@@ -49,7 +54,7 @@ static void stereo(void) {
 }
 
 /* a 24 kHz sound at 48 kHz lasts twice its frames */
-static void rates(void) {
+HXTEST(rates) {
     static uint8_t pcm[2400];
     memset(pcm, 0xC0, sizeof pcm);
     hxmix *m = mk(48000);
@@ -73,7 +78,7 @@ static void rates(void) {
 }
 
 /* a closed lane comes back only after the render that stops its voice */
-static void lanes(void) {
+HXTEST(lanes) {
     hxm_config c;
     hxm_config_default(&c, 48000);
     c.streams = 1;
@@ -133,7 +138,7 @@ static void *player(void *arg) {
     return NULL;
 }
 
-static void threads(void) {
+HXTEST(threads, .timeout_ms = 120000) {
     hxm_config c;
     hxm_config_default(&c, 48000);
     c.stream_ring_frames = 2048;
@@ -195,7 +200,7 @@ static uint32_t produce(hxmix *m, int l, uint32_t max) {
 
 static int16_t hd[3][2 * 2000];
 
-static void heads(void) {
+HXTEST(heads) {
     hxm_config c;
     hxm_config_default(&c, 48000);
     c.stream_ring_frames = 4096;
@@ -278,7 +283,7 @@ static void *jumper(void *arg) {
     return NULL;
 }
 
-static void heads_threads(void) {
+HXTEST(heads_threads, .timeout_ms = 120000) {
     hxm_config c;
     hxm_config_default(&c, 48000);
     c.stream_ring_frames = 2048;
@@ -318,13 +323,13 @@ static void heads_threads(void) {
     CHECK(!bad, "%d breaks not at a head", bad);
     CHECK(!lr, "left and right apart %d times", lr);
     CHECK(cuts > 50, "only %d cuts", cuts);
-    printf("heads under threads: %d cuts, underruns %u\n", cuts, hxm_stream_underruns(J, l));
+    hxtests_note("heads under threads: %d cuts, underruns %u", cuts, hxm_stream_underruns(J, l));
     hxm_destroy(J);
 }
 
 /* pause: the stream fades out in 32 frames, stays silent and holds its position,
  * then fades back in from where it stopped; and a lane paused before it plays */
-static void pause_test(void) {
+HXTEST(pause) {
     hxm_config c;
     hxm_config_default(&c, 48000);
     c.streams = 1;
@@ -375,14 +380,4 @@ static void pause_test(void) {
     hxm_destroy(m);
 }
 
-int main(void) {
-    pause_test();
-    stereo();
-    rates();
-    lanes();
-    threads();
-    heads();
-    heads_threads();
-    printf(fails ? "basic: %d FAILED\n" : "basic: ok\n", fails);
-    return fails != 0;
-}
+HXTESTS_MAIN()

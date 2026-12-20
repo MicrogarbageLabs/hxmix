@@ -9,12 +9,18 @@
  *  settings, and two streams (mono 16-bit, stereo 8-bit) fed in random
  *  bursts so they also underrun, and compares every output frame.
  *
- *    exact [seed] [frames]
+ *  Each seed is an hxci test (hxtests.h): seed_1, seed_2 and seed_3, 3
+ *  million frames each. They need a process each (the model's state is
+ *  global), as hxci and hxide run them.
  *
  *  Public domain (CC0). No warranty.
  * ============================================================ */
 #define MIX_REF_LIB
 #include "ref/mix_ref.c"
+
+#define HXTESTS_IMPLEMENTATION
+#define HXTESTS_SUITE "exact"
+#include "hxtests.h"
 
 #include "hxmix.h"
 
@@ -275,9 +281,9 @@ static void ev_reverb(void) {
     hxm_reverb_set(M, &r, restart);
 }
 
-int main(int argc, char **argv) {
-    seed = argc > 1 ? (uint32_t)strtoul(argv[1], NULL, 0) : 1;
-    uint32_t total = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 0) : 2000000;
+/* one seed's run: 0 if every frame matched the model */
+static int run(uint32_t seed0, uint32_t total) {
+    seed = seed0;
     make_rom();
     make_exp();
     master = 0; master_tgt = 256;
@@ -322,7 +328,7 @@ int main(int argc, char **argv) {
             pass(&l, &r);
             if (l != out[2 * i] || r != out[2 * i + 1]) {
                 fprintf(stderr, "seed %u: frame %u differs: model %d,%d hxmix %d,%d (after %u events)\n",
-                        argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 1u, done + i, l, r,
+                        (unsigned)seed0, done + i, l, r,
                         out[2 * i], out[2 * i + 1], events);
                 return 1;
             }
@@ -340,9 +346,15 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    printf("seed %u: %u frames, %u events, bit-exact (dropped %d, underruns %d/%d, stream positions %u/%u)\n",
-           argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 1u, total, events, dropped,
+    hxtests_note("seed %u: %u frames, %u events, bit-exact (dropped %d, underruns %d/%d, stream positions %u/%u)",
+           (unsigned)seed0, total, events, dropped,
            lane_under[0], lane_under[1], hxm_stream_position(M, 0), hxm_stream_position(M, 1));
     hxm_destroy(M);
     return 0;
 }
+
+HXTEST(seed_1, .timeout_ms = 600000) { HXCHECK(run(1, 3000000) == 0); }
+HXTEST(seed_2, .timeout_ms = 600000) { HXCHECK(run(2, 3000000) == 0); }
+HXTEST(seed_3, .timeout_ms = 600000) { HXCHECK(run(3, 3000000) == 0); }
+
+HXTESTS_MAIN()

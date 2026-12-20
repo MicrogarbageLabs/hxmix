@@ -1,0 +1,77 @@
+# hxmix -- nothing here is needed to use the mixer: add include/ to your include
+# path and compile src/hxmix.c (plus one out/ file if you want a device). This
+# builds the library, its tests, the demo and the tools, with hxide
+# (github.com/MicrogarbageLabs/hxide).
+#
+#   hxide test release --all-targets  every test (hxci's): exact (bit-exact against the HX-422 model), basic, wav, ima, output
+#   hxide test san --all-targets      the same, under the address and undefined-behaviour sanitizers
+#   hxide build -t demo               dist/demo/debug/demo: the demo with ALSA
+#   hxide build release --all-targets the library, the demos (ALSA, none, Windows) and the tools
+#   tools/tsan.sh                     basic under ThreadSanitizer
+#   tools/size.sh                     the core's size, freestanding
+
+name    = hxmix
+kind    = lib
+std.c   = c11
+cflags  = -Wall -Wextra
+incdir  = include ../hxci/include   # hxci (github.com/MicrogarbageLabs/hxci) is a sibling checkout: the tests' hxtests.h
+exclude = out/ examples/ tools/ tests/ref/   # each target takes what it needs
+
+[release]
+cflags  = -O2
+
+[config san]
+cflags  = -O1 -g -fsanitize=address,undefined
+ldflags = -fsanitize=address,undefined
+
+[config tsan]                   # tools/tsan.sh runs basic under it
+cflags  = -O1 -g -fsanitize=thread
+ldflags = -fsanitize=thread
+
+[target lib]                    # libhxmix.a, and the basic, wav, ima and output tests
+libs    = m pthread
+exclude = tests/exact.c
+
+[target exact]                  # the model is the cart's C, written as gnu C with its own warnings; leave it be
+name    = hxmix-exact
+std.c   = gnu11
+cflags  = -w
+libs    = m
+exclude = tests/basic.c tests/wav.c tests/ima.c tests/output.c
+
+[target demo]                   # examples/demo with ALSA
+name    = demo
+kind    = exe
+main    = examples/demo.c
+exclude = !examples/demo.c !out/hxm_out_alsa.c tests/
+libs    = m dl pthread
+
+[target demo-null]              # examples/demo with no device
+name    = demo-null
+kind    = exe
+main    = examples/demo.c
+exclude = !examples/demo.c !out/hxm_out_null.c tests/
+libs    = m pthread
+
+[target demo-win]               # examples/demo with WASAPI, for Windows (MinGW-w64)
+name    = demo
+kind    = exe
+main    = examples/demo.c
+cc      = x86_64-w64-mingw32-gcc
+exclude = !examples/demo.c !out/hxm_out_wasapi.c tests/
+libs    = ole32 pthread m
+ldflags = -static
+
+[target imapack]                # tools/imapack: pack WAV effects into IMA ADPCM (imapack in.wav out.wav)
+name    = imapack
+kind    = exe
+main    = tools/imapack.c
+exclude = !tools/imapack.c src/hxmix.c tests/
+libs    = m
+
+[target tables]                 # tools/tables: prints src/hxmix_tables.inc
+name    = tables
+kind    = exe
+main    = tools/tables.c
+exclude = !tools/tables.c src/ tests/
+libs    = m

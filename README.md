@@ -159,7 +159,7 @@ FFmpeg's encoder on the same signal, decoded as hxmix decodes it, gets 22.6 dB i
 `tools/imapack` packs WAV files ahead of time and writes WAVs any player reads:
 
 ```
-make imapack && ./build/imapack boom.wav boom_ima.wav      # -f for fast, -b 512 for bigger blocks
+hxide build release -t imapack && dist/imapack/release/imapack boom.wav boom_ima.wav   # -f for fast, -b 512 for bigger blocks
 ```
 
 hxmix decodes IMA ADPCM with the reference algorithm's shifts; FFmpeg's decoder computes each step exactly, so FFmpeg-made files play within 1% of full scale of how FFmpeg plays them.
@@ -169,18 +169,36 @@ hxmix decodes IMA ADPCM with the reference algorithm's shifts; FFmpeg's decoder 
 | File | Platform | Status |
 |---|---|---|
 | `out/hxm_out_alsa.c` | Linux. Loads `libasound.so.2` at run time, so builds need no ALSA headers. `HXM_OUT_DEVICE` picks a device. | Opens and keeps pace through PipeWire (demo `--silent`: no device underruns) |
-| `out/hxm_out_wasapi.c` | Windows shared-mode WASAPI, event-driven, at the device's own mix rate | Builds with MinGW-w64 (`make demo-win`). Keeps pace under Wine (demo `--silent`: no underruns); not yet run on real Windows |
+| `out/hxm_out_wasapi.c` | Windows shared-mode WASAPI, event-driven, at the device's own mix rate | Builds with MinGW-w64 (`hxide build -t demo-win`). Keeps pace under Wine (demo `--silent`: no underruns); not yet run on real Windows |
 | `out/hxm_out_null.c` | No device: renders on a timer (POSIX) | Tested |
 
-## Tests
+## Building and testing
+
+None of this is needed to use the mixer. [hxide](https://github.com/MicrogarbageLabs/hxide) builds the
+library, its tests, the demo and the tools from `hxmix.hxproj`. The tests are
+[hxci](https://github.com/MicrogarbageLabs/hxci)'s (`hxtests.h`), which is a sibling checkout (`../hxci`).
 
 ```
-make test    # tests/exact.c against the HX-422 model, then tests/basic.c
-make tsan    # basic.c under ThreadSanitizer
-make demo && ./build/demo
+hxide test release --all-targets   # every test: exact, basic, wav, ima (about 10 s)
+hxide test san --all-targets       # the same under the address and undefined-behaviour sanitizers
+tools/tsan.sh                      # basic's threaded tests under ThreadSanitizer
+hxide build -t demo && dist/demo/debug/demo
+tools/size.sh                      # the core's size, freestanding
 ```
 
-**`tests/exact.c`** links the cart's model (`tests/ref/mix_ref.c`) beside hxmix. It drives both with the same random input and compares every output frame:
+| Target | Builds |
+|---|---|
+| `lib` (the default) | `libhxmix.a`, and the `basic`, `wav` and `ima` tests |
+| `exact` | the `exact` tests, compiled as GNU C like the model they link |
+| `demo`, `demo-null`, `demo-win` | `examples/demo` with ALSA, with no device, and for Windows (MinGW-w64) |
+| `imapack`, `tables` | the tools: `tables` prints `src/hxmix_tables.inc` |
+
+Each test runs in its own process, and `hxide test` shows each failed check with its place and message.
+`HXMIX_WAVS="a.wav b.wav"` adds files of your own to the `wav` tests. For a comparison with FFmpeg's
+IMA encoder, encode the WAV that `ima/signal_wav` writes (under `build/lib/<config>/hxci/ima/signal_wav/out/`)
+and name the result in `HXMIX_IMA_FFMPEG`.
+
+**`tests/exact.c`** links the cart's model (`tests/ref/mix_ref.c`) beside hxmix. It drives both with the same random input and compares every output frame, for three seeds of 3 million frames each (`seed_1` to `seed_3`):
 - sounds: 8-bit, 16-bit and ADPCM, plain, looping and counted loops, with envelopes;
 - plays with overrides, stops by play and by sound, steering and master moves;
 - echo and reverb changes;

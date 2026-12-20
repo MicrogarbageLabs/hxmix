@@ -10,8 +10,8 @@
  *  bursts so they also underrun, and compares every output frame.
  *
  *  Each seed is an hxci test (hxtests.h): seed_1, seed_2 and seed_3, 3
- *  million frames each. They need a process each (the model's state is
- *  global), as hxci and hxide run them.
+ *  million frames each. The model's state is global, so each seed resets
+ *  it first: they pass in one process as well as in one each.
  *
  *  Public domain (CC0). No warranty.
  * ============================================================ */
@@ -282,11 +282,30 @@ static void ev_reverb(void) {
 }
 
 /* one seed's run: 0 if every frame matched the model */
+/* every seed from the state a fresh process starts in, so seeds can share one (as
+   the test program does when run by itself): the model's state (mix_ref.c's
+   "the model" block, which stays verbatim) and this file's */
+#define ZERO(x) memset(&(x), 0, sizeof (x))
+static void reset(void) {
+    ZERO(sram); ZERO(cfg); ZERO(active); ZERO(pend_on); ZERO(pend_off);
+    ZERO(lane_wr); ZERO(lane_rd); ZERO(lane_wlat); ZERO(lane_under); ZERO(htab);
+    ZERO(vhand); tg_last = 0xFF; ZERO(vhand_ok);
+    ZERO(dropped); ZERO(tg_volo_on); ZERO(tg_pano_on); ZERO(tg_pito_on); ZERO(tg_h); ZERO(tg_w);
+    ZERO(tg_volo); ZERO(tg_pito); ZERO(tg_lat); ZERO(tg_pano);
+    master = 0; master_tgt = 256;
+    ZERO(envv); ZERO(venv); ZERO(relq); ZERO(npass);
+    ZERO(fxp); ZERO(fx_n); ZERO(fx_lat); ZERO(tg_sendo); ZERO(tg_sendo_on);
+    ZERO(st_vol); ZERO(st_rat); ZERO(st_h); ZERO(st_pan); ZERO(st_last);
+    ZERO(epos); ZERO(efill); ZERO(ehl); ZERO(ehr); ZERO(rptr); ZERO(rfill);
+    ZERO(rcf); ZERO(rwet); ZERO(rprev); ZERO(rphase);
+    M = NULL; data_at = 0; ZERO(mirror); ZERO(id_sound); ZERO(ids); ZERO(nids); ZERO(S);
+}
+
 static int run(uint32_t seed0, uint32_t total) {
+    reset();
     seed = seed0;
     make_rom();
     make_exp();
-    master = 0; master_tgt = 256;
 
     hxm_config c;
     hxm_config_default(&c, RATE);

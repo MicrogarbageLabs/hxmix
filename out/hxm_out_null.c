@@ -1,6 +1,6 @@
 /* ============================================================
  *  hxm_out_null.c -- no device: a thread renders on a timer and throws
- *  the audio away. For headless runs and CI. POSIX.
+ *  the audio away. For headless runs and CI. POSIX (and MinGW's pthreads).
  *
  *  Public domain (CC0). No warranty.
  * ============================================================ */
@@ -22,6 +22,18 @@ struct hxm_out {
 
 uint32_t hxm_out_native_rate(void) { return 48000; }
 
+/* until t on the monotonic clock. MinGW's clock_nanosleep takes no absolute
+   monotonic time (it fails at once): there, sleep for what's left of it */
+static void sleep_until(const struct timespec *t) {
+    if (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, t, NULL) == 0) return;
+    struct timespec now, left;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    left.tv_sec = t->tv_sec - now.tv_sec;
+    left.tv_nsec = t->tv_nsec - now.tv_nsec;
+    if (left.tv_nsec < 0) { left.tv_nsec += 1000000000L; left.tv_sec--; }
+    if (left.tv_sec >= 0) nanosleep(&left, NULL);
+}
+
 static void *worker(void *arg) {
     hxm_out *o = arg;
     struct timespec t;
@@ -31,7 +43,7 @@ static void *worker(void *arg) {
         hxm_render(o->m, o->buf, o->period);
         t.tv_nsec += ns;
         while (t.tv_nsec >= 1000000000L) { t.tv_nsec -= 1000000000L; t.tv_sec++; }
-        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL);
+        sleep_until(&t);
     }
     return NULL;
 }

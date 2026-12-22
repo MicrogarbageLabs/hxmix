@@ -60,3 +60,53 @@ jobs:
       - name: The tables are tools/tables' own
         working-directory: hxmix
         run: tail -n +4 src/hxmix_tables.inc | diff <(dist/tables/release/tables) -   # past the 3-line header comment
+
+  # Natively under MSYS2 (MinGW-w64 gcc, UCRT): the lib and exact targets' tests as plain
+  # Windows programs (no sanitizers: MinGW has none), the targets that build for Windows
+  # (demo-null, demo-win with WASAPI, the tools; demo is ALSA's), and the tables.
+  windows:
+    name: Windows MinGW gcc
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: hxmix
+      - uses: actions/checkout@v4
+        with:
+          repository: MicrogarbageLabs/hxci
+          path: hxci
+      - uses: actions/checkout@v4
+        with:
+          repository: MicrogarbageLabs/hxide
+          path: hxide
+      - uses: actions/checkout@v4
+        with:
+          repository: MicrogarbageLabs/hxui
+          path: hxui
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: make git diffutils mingw-w64-ucrt-x86_64-gcc
+      - name: Versions
+        run: |
+          gcc --version | head -n 1
+          x86_64-w64-mingw32-gcc --version | head -n 1
+          git -C hxci log --oneline -1
+          git -C hxide log --oneline -1
+          git -C hxui log --oneline -1
+      - name: Build hxide
+        working-directory: hxide
+        run: make
+      - name: Test (release)
+        working-directory: hxmix
+        run: ../hxide/build/boot/hxide.exe test release --all-targets
+      - name: Build the Windows targets
+        working-directory: hxmix
+        run: for t in demo-null demo-win imapack tables; do ../hxide/build/boot/hxide.exe build release -t $t || exit 1; done
+      - name: The tables are tools/tables' own
+        working-directory: hxmix
+        run: tail -n +4 src/hxmix_tables.inc | diff <(dist/tables/release/tables.exe | tr -d '\r') -   # past the 3-line header comment

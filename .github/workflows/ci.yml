@@ -1,0 +1,62 @@
+# Builds hxmix and runs its tests (hxci's) with hxide on every push and pull request.
+# hxci, hxide and hxui (which hxide is built with) are checked out beside hxmix, where
+# hxmix.hxproj and hxide's Makefile look for them.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Every target's tests in release and under ASan/UBSan, basic's threads under TSan, then
+  # every target built (demo-win with MinGW-w64), and src/hxmix_tables.inc checked against
+  # what tools/tables prints. tools/size.sh isn't here: it measures, it doesn't check.
+  linux:
+    name: Linux gcc
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: hxmix
+      - uses: actions/checkout@v4
+        with:
+          repository: MicrogarbageLabs/hxci
+          path: hxci
+      - uses: actions/checkout@v4
+        with:
+          repository: MicrogarbageLabs/hxide
+          path: hxide
+      - uses: actions/checkout@v4
+        with:
+          repository: MicrogarbageLabs/hxui
+          path: hxui
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Versions
+        run: |
+          gcc --version | head -n 1
+          x86_64-w64-mingw32-gcc --version | head -n 1
+          git -C hxci log --oneline -1
+          git -C hxide log --oneline -1
+          git -C hxui log --oneline -1
+      - name: Build hxide
+        working-directory: hxide
+        run: make
+      - name: Test (release)
+        working-directory: hxmix
+        run: ../hxide/build/boot/hxide test release --all-targets
+      - name: Test (ASan, UBSan)
+        working-directory: hxmix
+        run: ../hxide/build/boot/hxide test san --all-targets
+      - name: Test (TSan)
+        working-directory: hxmix
+        run: tools/tsan.sh
+      - name: Build every target
+        working-directory: hxmix
+        run: ../hxide/build/boot/hxide build release --all-targets
+      - name: The tables are tools/tables' own
+        working-directory: hxmix
+        run: tail -n +4 src/hxmix_tables.inc | diff <(dist/tables/release/tables) -   # past the 3-line header comment

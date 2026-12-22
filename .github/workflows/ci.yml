@@ -67,6 +67,9 @@ jobs:
   windows:
     name: Windows MinGW gcc
     runs-on: windows-latest
+    env:
+      HXIDE_CC: gcc                  # hxide's default is clang
+      HXIDE_CXX: g++
     defaults:
       run:
         shell: msys2 {0}

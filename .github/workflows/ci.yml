@@ -112,4 +112,4 @@ jobs:
         run: for t in demo-null demo-win imapack tables; do ../hxide/build/boot/hxide.exe build release -t $t || exit 1; done
       - name: The tables are tools/tables' own
         working-directory: hxmix
-        run: tail -n +4 src/hxmix_tables.inc | diff <(dist/tables/release/tables.exe | tr -d '\r') -   # past the 3-line header comment
+        run: tail -n +4 src/hxmix_tables.inc | tr -d '\r' | diff <(dist/tables/release/tables.exe | tr -d '\r') -   # past the header; git checks out CRLF here

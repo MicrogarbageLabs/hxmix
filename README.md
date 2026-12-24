@@ -13,9 +13,22 @@ A small fixed-point audio mixer in C11. It is the HX-422 cartridge's mixer made 
 - **Thread-safe** through a command queue. `hxm_render` never takes a lock, so it can run in an interrupt.
 - **No dependencies:** the core needs `<stdatomic.h>` and nothing else. Built with `-DHXM_NO_MALLOC` it has no libc references at all; its object is about 12.5 KB of x86-64 code at `-Os`.
 
+## Download
+
+The [releases](https://github.com/MicrogarbageLabs/hxmix/releases) have a package for Linux and one for Windows (MinGW-w64), and `hxmix-sha256.txt` to check them against. The [nightly](https://github.com/MicrogarbageLabs/hxmix/releases/tag/nightly) is the latest `main` that passed the tests, rebuilt every night it changes. Each package holds:
+
+| | Linux (`hxmix-linux-x86_64.tar.gz`) | Windows (`hxmix-windows-x86_64.zip`) |
+|---|---|---|
+| the core | `libhxmix.a` | `libhxmix.a` |
+| sound devices, one library each | `libhxmix-out-alsa.a` (link `-ldl -lpthread`), `libhxmix-out-null.a` | `libhxmix-out-wasapi.a` (link `-lole32`), `libhxmix-out-null.a` |
+| the tool | `imapack` | `imapack.exe` |
+| to compile in instead | `include/`, `src/`, `out/` | the same |
+
+Link the core and one device: `cc app.c -Ihxmix-linux-x86_64/include hxmix-linux-x86_64/libhxmix-out-alsa.a hxmix-linux-x86_64/libhxmix.a -ldl -lpthread -lm`.
+
 ## Use
 
-Add `include/` to your include path and compile `src/hxmix.c`. For a sound device, also compile one file from `out/`.
+Add `include/` to your include path and compile `src/hxmix.c`. For a sound device, also compile one file from `out/`. Or link the libraries from a [release](#download).
 
 ```c
 #include "hxmix_out.h"
@@ -192,6 +205,7 @@ tools/size.sh                      # the core's size, freestanding
 | `exact` | the `exact` tests, compiled as GNU C like the model they link |
 | `demo`, `demo-null`, `demo-win` | `examples/demo` with ALSA, with no device, and for Windows (MinGW-w64) |
 | `imapack`, `tables` | the tools: `tables` prints `src/hxmix_tables.inc` |
+| `lib-win`, `out-alsa`, `out-null`, `out-wasapi`, `out-null-win`, `imapack-win` | the release packages' libraries and tool; `hxide dist` builds them into `dist/packages/` |
 
 Each test runs in its own process, and `hxide test` shows each failed check with its place and message.
 `HXMIX_WAVS="a.wav b.wav"` adds files of your own to the `wav` tests. For a comparison with FFmpeg's

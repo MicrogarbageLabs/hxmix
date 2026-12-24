@@ -7,6 +7,7 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+  workflow_call:                   # release.yml runs it before publishing
 
 jobs:
   # Every target's tests in release and under ASan/UBSan, basic's threads under TSan, then

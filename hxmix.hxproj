@@ -9,6 +9,7 @@
 #   hxide build release --all-targets the library, the demos (ALSA, none, Windows) and the tools
 #   tools/tsan.sh                     basic under ThreadSanitizer
 #   tools/size.sh                     the core's size, freestanding
+#   hxide dist                        dist/packages/: the release packages for Linux and Windows (below)
 
 name    = hxmix
 kind    = lib
@@ -75,3 +76,50 @@ kind    = exe
 main    = tools/tables.c
 exclude = !tools/tables.c src/ tests/
 libs    = m
+
+# ---- the release packages' libraries (hxide dist; .github/workflows/release.yml) ----
+# The core is libhxmix.a; each sound device is a library of its own beside it, so a
+# program links the core and the one device it wants.
+
+[target lib-win]                # libhxmix.a for Windows (MinGW-w64)
+cc      = x86_64-w64-mingw32-gcc
+exclude = tests/
+
+[target out-alsa]               # libhxmix-out-alsa.a: ALSA, loaded at run time (link -ldl -lpthread)
+name    = hxmix-out-alsa
+exclude = src/ tests/ !out/hxm_out_alsa.c
+
+[target out-null]               # libhxmix-out-null.a: no device, a thread renders on time
+name    = hxmix-out-null
+exclude = src/ tests/ !out/hxm_out_null.c
+
+[target out-wasapi]             # libhxmix-out-wasapi.a: WASAPI, for Windows (link -lole32)
+name    = hxmix-out-wasapi
+cc      = x86_64-w64-mingw32-gcc
+exclude = src/ tests/ !out/hxm_out_wasapi.c
+
+[target out-null-win]           # libhxmix-out-null.a for Windows
+name    = hxmix-out-null
+cc      = x86_64-w64-mingw32-gcc
+exclude = src/ tests/ !out/hxm_out_null.c
+
+[target imapack-win]            # imapack.exe
+name    = imapack
+kind    = exe
+main    = tools/imapack.c
+cc      = x86_64-w64-mingw32-gcc
+exclude = !tools/imapack.c src/hxmix.c tests/
+libs    = m
+ldflags = -static
+
+# The libraries in release, the headers, the sources (to compile in instead) and imapack.
+[package linux]
+targets = lib out-alsa out-null imapack
+files   = include src out LICENSE README.md PROVENANCE.md
+folder  = hxmix-linux-x86_64
+
+[package windows]
+targets = lib-win out-wasapi out-null-win imapack-win
+files   = include src out LICENSE README.md PROVENANCE.md
+crlf    = *.md
+folder  = hxmix-windows-x86_64
